@@ -8,6 +8,7 @@ pub mod parsers;
 pub mod datamap;
 pub mod datalist;
 pub mod errors;
+pub mod json;
 
 
 trait SerializableData {
@@ -129,6 +130,53 @@ impl Clone for DataValue {
             Self::Null => Self::Null,
             Self::None => Self::None,
         }
+    }
+}
+
+// Conversions used by the json! macro (and convenient in their own right) to
+// build a DataValue from plain Rust literals. Integer literals resolve to
+// i64 and float literals to f64 because those are the only numeric From impls,
+// so DataValue::from(1) is Number::Int(1) and DataValue::from(1.5) is
+// Number::Float(1.5).
+impl From<&str> for DataValue {
+    fn from(v: &str) -> Self {
+        DataValue::String(v.to_string())
+    }
+}
+
+impl From<String> for DataValue {
+    fn from(v: String) -> Self {
+        DataValue::String(v)
+    }
+}
+
+impl From<i64> for DataValue {
+    fn from(v: i64) -> Self {
+        DataValue::Number(Number::Int(v))
+    }
+}
+
+impl From<f64> for DataValue {
+    fn from(v: f64) -> Self {
+        DataValue::Number(Number::Float(v))
+    }
+}
+
+impl From<bool> for DataValue {
+    fn from(v: bool) -> Self {
+        DataValue::Bool(v)
+    }
+}
+
+impl From<DataMap> for DataValue {
+    fn from(v: DataMap) -> Self {
+        DataValue::DataMap(v)
+    }
+}
+
+impl From<DataList> for DataValue {
+    fn from(v: DataList) -> Self {
+        DataValue::DataList(v)
     }
 }
 
