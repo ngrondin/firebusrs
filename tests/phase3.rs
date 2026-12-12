@@ -269,14 +269,15 @@ fn stream_max_concurrent_rejects_while_accept_running() {
     thread::sleep(Duration::from_millis(800));
 
     // Request 2 (main thread): every attempt hits FunctionUnavailable until
-    // the budget runs out.
+    // the budget runs out; the failure message mirrors Java's
+    // buildFailureMessage for the rejected-attempts case.
     let node2 = b.get_node();
     let err = match firebus::core::StreamRequest::new(node2, "solo", Arc::new(Payload::from_string("two")), None, 2000).initiate() {
         Err(e) => e,
         Ok(ep) => panic!("second stream request must fail while the accept runs, got endpoint {}", ep)
     };
     match err {
-        RequestError::Timeout(t) => assert!(t.message.contains("could not be found"), "unexpected message: {}", t.message),
+        RequestError::Timeout(t) => assert!(t.message.contains("is unavailable"), "unexpected message: {}", t.message),
         RequestError::Service(e) => panic!("expected timeout, got service error: {}", e.message)
     }
 

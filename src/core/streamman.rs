@@ -71,6 +71,19 @@ impl StreamManager {
             Some(fe) => {
                 let execution_id = fe.get_execution_id();
                 if execution_id != -1 {
+                    // Tell the requestor that this provider has the request and is working
+                    // on it, so it keeps waiting on this candidate instead of giving up on
+                    // the short per-candidate probe. Sequence map for this stream:
+                    // 0 = PROGRESS, 1 = STREAMACCEPT/STREAMERROR, 2+ = STREAMDATA.
+                    execman::send_message(
+                        &self.ctx,
+                        msg.originator,
+                        msg.correlation,
+                        0,
+                        MessageType::Progress,
+                        &name,
+                        Arc::new(Payload::empty())
+                    );
                     let provider = fe.get_stream_provider().cloned();
                     let originator = msg.originator;
                     let correlation = msg.correlation;
@@ -84,12 +97,15 @@ impl StreamManager {
                                 let idle_timeout = provider.get_stream_idle_timeout();
                                 let corr_entry = ctx.corrman.create_entry(idle_timeout);
                                 let local_correlation_id = corr_entry.id;
+                                // The requestor consumes sequence 0 (PROGRESS) and 1
+                                // (STREAMACCEPT) before the endpoint takes over, so the
+                                // endpoint's first outbound message must start at 2.
                                 let endpoint = StreamEndpoint::new(
                                     ctx.clone(),
                                     &name_clone,
                                     local_correlation_id,
                                     correlation as i32,
-                                    1,
+                                    2,
                                     originator
                                 );
                                 endpoint.set_request_payload(in_payload.clone());
@@ -108,11 +124,19 @@ impl StreamManager {
                                             &ctx.stream_pool,
                                             idle_timeout
                                         );
-                                        execman::send_message(&ctx, originator, correlation, 0, MessageType::StreamAccept, &name_clone, accept_payload);
+                                        execman::send_message(&ctx, originator, correlation, 1, MessageType::StreamAccept, &name_clone, accept_payload);
                                         endpoint.activate();
                                     }
                                     Err(e) => {
-                                        execman::send_error(&ctx, originator, correlation, 0, MessageType::StreamError, &name_clone, &e);
+                                        // The entry never gets a listener on this path, so without
+                                        // removing it here it would sit around until its idle
+                                        // timeout, and the accept failure would be silent.
+                                        ctx.corrman.remove_entry(local_correlation_id);
+                                        eprintln!(
+                                            "fb.stream.manager.acceptfailed stream={} corr={} localcorr={}",
+                                            name_clone, correlation, local_correlation_id
+                                        );
+                                        execman::send_error(&ctx, originator, correlation, 1, MessageType::StreamError, &name_clone, &e);
                                     }
                                 }
                             }

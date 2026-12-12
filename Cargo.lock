@@ -148,6 +148,7 @@ dependencies = [
  "chrono",
  "hex",
  "hmac",
+ "libc",
  "pbkdf2",
  "rand",
  "sha2",

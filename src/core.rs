@@ -142,6 +142,13 @@ impl Firebus {
             || self.node.consumerman.has_consumer(name)
     }
 
+    // Mirrors FirebusAdmin.getNodeList: a snapshot of the directory's node table.
+    pub fn get_node_list(&self) -> Vec<Arc<NodeInfo>> {
+        let dir = self.node.get_directory();
+        let count = dir.get_node_count();
+        (0..count).filter_map(|i| dir.get_node(i)).collect()
+    }
+
     // Mirrors Firebus.getNodeInformation: QueryNode round-trip (needs transport
     // for remote nodes; answers itself in Phase 1).
     pub fn get_node_information(&self, node_id: u32) -> Option<Arc<NodeInfo>> {

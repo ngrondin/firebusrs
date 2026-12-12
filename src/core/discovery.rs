@@ -34,6 +34,64 @@ pub fn parse_announcement(s: &str) -> Option<(u32, String, String, u32)> {
     }
 }
 
+// Binds a UDP socket with SO_REUSEADDR set before binding. Java's
+// MulticastSocket enables SO_REUSEADDR at construction, which is what lets
+// several firebus nodes share the fixed discovery port 1900 on one machine.
+// std's UdpSocket::bind cannot set socket options before binding, so on unix
+// the socket is created and bound by hand and the fd is handed to std.
+#[cfg(unix)]
+fn bind_with_reuse(addr: std::net::SocketAddr) -> std::io::Result<UdpSocket> {
+    use std::os::unix::io::FromRawFd;
+
+    let v4 = match addr {
+        std::net::SocketAddr::V4(v4) => v4,
+        _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "discovery bind address must be IPv4"))
+    };
+
+    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let on: libc::c_int = 1;
+    let rc = unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_REUSEADDR,
+            &on as *const libc::c_int as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t
+        )
+    };
+    if rc < 0 {
+        let e = std::io::Error::last_os_error();
+        unsafe { libc::close(fd) };
+        return Err(e);
+    }
+    let mut sa: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    sa.sin_family = libc::AF_INET as libc::sa_family_t;
+    sa.sin_port = v4.port().to_be();
+    sa.sin_addr.s_addr = u32::from(*v4.ip()).to_be();
+    let rc = unsafe {
+        libc::bind(
+            fd,
+            &sa as *const libc::sockaddr_in as *const libc::sockaddr,
+            std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t
+        )
+    };
+    if rc < 0 {
+        let e = std::io::Error::last_os_error();
+        unsafe { libc::close(fd) };
+        return Err(e);
+    }
+    // std takes ownership of the fd and closes it when the socket drops.
+    Ok(unsafe { UdpSocket::from_raw_fd(fd) })
+}
+
+#[cfg(not(unix))]
+fn bind_with_reuse(addr: std::net::SocketAddr) -> std::io::Result<UdpSocket> {
+    UdpSocket::bind(addr)
+}
+
 pub struct DiscoveryAgent {
     self_ref: NodeSelfRef,
     node_id: u32,
@@ -48,7 +106,7 @@ impl DiscoveryAgent {
     pub fn new(self_ref: NodeSelfRef, node_id: u32, network: &str, port: u32) -> Arc<Self> {
         let mut socket = None;
         let bind_addr: std::net::SocketAddr = std::net::SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT));
-        match UdpSocket::bind(bind_addr) {
+        match bind_with_reuse(bind_addr) {
             Ok(s) => {
                 // Periodic timeout so the receive loop can observe quit/close.
                 let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
@@ -57,7 +115,7 @@ impl DiscoveryAgent {
                     Err(_) => eprintln!("fb.discovery.default.cannotjoin")
                 }
             }
-            Err(_) => eprintln!("fb.discovery.default bind failed")
+            Err(e) => eprintln!("fb.discovery.default bind failed: {}", e)
         }
 
         Arc::new(Self {
